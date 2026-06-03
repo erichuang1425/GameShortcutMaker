@@ -1302,19 +1302,12 @@ class MainWindow(QMainWindow):
             return
         self.output_dir = out
 
-        # Count .lnk shortcuts (skipping bookkeeping/backups) for the prompt.
-        skip = {storage.META_DIR_NAME, storage.BACKUP_DIR_NAME}
-        count = 0
-        for dirpath, dirnames, filenames in os.walk(out):
-            dirnames[:] = [d for d in dirnames if d not in skip]
-            count += sum(1 for f in filenames if f.lower().endswith(".lnk"))
-        if count == 0:
-            QMessageBox.information(
-                self, "Refresh shortcut icons",
-                "No .lnk shortcuts found in the output folder."
-            )
-            return
-
+        # NOTE: do NOT walk the output folder here. Counting the .lnk files up
+        # front used to run os.walk on the GUI thread, which froze the whole
+        # window (no feedback at all) before this dialog even appeared — badly so
+        # when the output folder lives on a slow/network/external drive. The
+        # worker now discovers the shortcuts on its own thread and reports the
+        # real total via progress, so the UI stays responsive the entire time.
         upscale = self.cb_upscale.isChecked()
         detail = (
             "Tiny icons will be upscaled to fill the tile."
@@ -1323,16 +1316,19 @@ class MainWindow(QMainWindow):
         )
         resp = QMessageBox.question(
             self, "Refresh shortcut icons",
-            f"Re-point the icons of {count} shortcut(s) in:\n{out}\n\n{detail}\n\nProceed?",
+            f"Re-point the icons of the .lnk shortcuts directly in:\n{out}\n\n{detail}\n\n"
+            "Only shortcuts in this folder are refreshed — subfolders are left "
+            "alone.\n\nProceed?",
             QMessageBox.Yes | QMessageBox.No,
         )
         if resp != QMessageBox.Yes:
             return
 
         self._set_action_buttons_enabled(False)
-        self.pb.setRange(0, 100)
-        self.pb.setValue(0)
-        self.lbl_status.setText(f"Refreshing icons for {count} shortcut(s)…")
+        # Start in the indeterminate "busy" state: the worker's first job is to
+        # walk the output folder (which can be slow), reported as pct < 0.
+        self.pb.setRange(0, 0)
+        self.lbl_status.setText("Scanning output folder for shortcuts…")
         self._refresh_worker = RefreshIconsWorker(out, upscale_icons=upscale)
         self._refresh_worker.progress.connect(self._on_scan_progress)  # same (pct, msg)
         self._refresh_worker.finished.connect(self._on_refresh_finished)
@@ -1341,6 +1337,8 @@ class MainWindow(QMainWindow):
 
     def _on_refresh_failed(self, err: str):
         self._set_action_buttons_enabled(True)
+        # Leave the indeterminate "scanning" state and settle the bar.
+        self.pb.setRange(0, 100)
         self.pb.setValue(0)
         self.lbl_status.setText("Refresh icons failed.")
         QMessageBox.critical(self, "Refresh shortcut icons failed", err)
@@ -1348,6 +1346,19 @@ class MainWindow(QMainWindow):
     def _on_refresh_finished(self, updated: int, skipped: int, errors: int):
         self._set_action_buttons_enabled(True)
         self.pb.setRange(0, 100)
+
+        # The worker discovers the shortcuts itself now, so "nothing happened"
+        # means the scan found no .lnk files — report that instead of a hollow
+        # "Updated 0" dialog.
+        if updated == 0 and skipped == 0 and errors == 0:
+            self.pb.setValue(0)
+            self.lbl_status.setText("No shortcuts found to refresh.")
+            QMessageBox.information(
+                self, "Refresh shortcut icons",
+                "No .lnk shortcuts were found in the output folder."
+            )
+            return
+
         self.pb.setValue(100)
         self.lbl_status.setText(f"Refreshed {updated} shortcut icon(s).")
 

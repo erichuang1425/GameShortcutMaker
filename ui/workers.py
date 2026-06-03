@@ -600,13 +600,14 @@ class SquashWorker(QThread):
 
 
 class RefreshIconsWorker(QThread):
-    """Re-point the icons of shortcuts already in the output folder.
+    """Re-point the icons of shortcuts directly in the output folder.
 
-    Walks the output folder for .lnk files (skipping the bookkeeping and legacy
-    backups folders), reads each one's target, and rewrites the link so its icon
-    is re-resolved to the best available — picking the largest embedded icon
-    group and, when ``upscale_icons`` is on, synthesizing an upscaled .ico for
-    tiny ones. Lets the user fix existing shortcuts without re-scanning the
+    Lists the .lnk files *directly inside* the output folder (non-recursive:
+    subfolders — collection mirrors, the bookkeeping/backups folders, anything
+    deeper — are left alone), reads each one's target, and rewrites the link so
+    its icon is re-resolved to the best available — picking the largest embedded
+    icon group and, when ``upscale_icons`` is on, synthesizing an upscaled .ico
+    for tiny ones. Lets the user fix existing shortcuts without re-scanning the
     whole library. .url (HTML) shortcuts carry no exe icon and are left alone.
     """
     progress = Signal(int, str)        # percent, message
@@ -620,13 +621,19 @@ class RefreshIconsWorker(QThread):
         self.error_details: list[str] = []
 
     def _collect_lnks(self) -> list:
+        # Non-recursive on purpose: only the .lnk files sitting directly in the
+        # chosen output folder. We do NOT descend into subfolders — that would
+        # sweep up collection-mirror shortcuts and (on a large/network library)
+        # turn a quick re-point into a whole-tree crawl.
         lnks: list[str] = []
-        skip = {storage.META_DIR_NAME, storage.BACKUP_DIR_NAME}
-        for dirpath, dirnames, filenames in os.walk(self.output_dir):
-            dirnames[:] = [d for d in dirnames if d not in skip]
-            for fn in filenames:
+        try:
+            for fn in os.listdir(self.output_dir):
                 if fn.lower().endswith(".lnk"):
-                    lnks.append(os.path.join(dirpath, fn))
+                    full = os.path.join(self.output_dir, fn)
+                    if os.path.isfile(full):
+                        lnks.append(full)
+        except OSError:
+            pass
         return lnks
 
     def run(self):
@@ -635,6 +642,13 @@ class RefreshIconsWorker(QThread):
                 self.failed.emit("Output folder is invalid.")
                 return
 
+            # Discover the shortcuts here, on the worker thread — never on the GUI
+            # thread. Walking the output tree can be slow (a deep library, or an
+            # output folder on a network/external drive), and doing it on the UI
+            # thread froze the whole window before any feedback appeared. Report it
+            # as an indeterminate "busy" phase (pct < 0) so the bar animates while
+            # we walk; the per-file loop below owns the determinate 0-100% band.
+            self.progress.emit(-1, "Scanning output folder for shortcuts…")
             lnks = self._collect_lnks()
             total = len(lnks)
             if total == 0:
