@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+No unreleased changes yet.
+
+## [1.1.0] - 2026-06-30
+
 ### Added
 - "Upscale small icons" option (on by default) on the scan page. It controls the
   shortcut-icon fix below: when on, a launcher whose best embedded icon is too
