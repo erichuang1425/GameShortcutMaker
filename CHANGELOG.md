@@ -7,7 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-No unreleased changes yet.
+### Fixed
+- Empty and not-yet-extracted game folders now read as an actionable state
+  instead of a bare error. A folder with no `.exe`/`.swf`/HTML launcher used to
+  show the generic "No launcher found" message regardless of *why*. The scan now
+  classifies it: an empty folder says so plainly, and a folder holding only a
+  compressed archive (a `.zip`/`.rar`/`.7z`/… download that was never extracted)
+  names the archive and tells the user to extract it here and re-scan. The item
+  still stays in the Error state (nothing to apply), but the user knows what to
+  do next (`scanner.classify_no_launcher`, `ui/workers.ScanWorker`).
+- "Open selected folder" in the Confirm-launcher dialog now always works. It
+  relied on a *highlighted* row, so it silently did nothing for a collection
+  (no row is highlighted until one is picked), for the "No candidates found"
+  placeholder, and for an empty/archive folder. It now opens a collection
+  member's own folder, the highlighted launcher's folder, or — as a fallback —
+  the game folder itself, so the button is never a no-op
+  (`ui/dialogs.LauncherPickerDialog`).
+- The Step 2 review right-click menu now acts on the row under the cursor.
+  A right-click doesn't reliably move the table's current row, so the
+  Open/Copy actions targeted a stale row — and when nothing was selected yet
+  the menu didn't appear at all. It now resolves the row from the click position
+  (`ui/main_window.MainWindow._open_context_menu`).
+
+### Changed
+- Synthesized shortcut icons are noticeably less pixelated. Small launcher icons
+  were upscaled to a 256 px tile in a single bilinear step (and stretched to a
+  square, ignoring aspect ratio), which looked soft and blocky. Upscaling now
+  steps up by at most 2x at a time with smooth resampling and preserves the
+  aspect ratio (centering a non-square icon on a transparent tile). The "fill the
+  tile" threshold was also raised from 128 px to a full 256 px, so a 128/192 px
+  embedded icon is rendered by this higher-quality path instead of being left for
+  Explorer's low-quality scaler (`icon_extract`).
 
 ## [1.1.0] - 2026-06-30
 

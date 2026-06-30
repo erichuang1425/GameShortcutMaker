@@ -8,6 +8,8 @@ monkeypatch so the resolve_shortcut_icon decision tree is covered cross-platform
 import os
 import struct
 
+import pytest
+
 import icon_extract
 from icon_extract import (
     parse_group_max_frame, best_group, assemble_ico, resolve_shortcut_icon,
@@ -167,3 +169,37 @@ def test_cache_name_differs_per_target():
     a = icon_extract._cache_name("D:/Games/Foo/Game.exe")
     b = icon_extract._cache_name("D:/Games/Bar/Game.exe")
     assert a != b  # same stem, different path -> different hash
+
+
+# --------------------------------------------------------------------------
+# _scale_frame: aspect-preserving square render used by generate_filled_ico.
+# Pure QImage raster ops (no QApplication needed); skipped if Qt is absent.
+# --------------------------------------------------------------------------
+
+def _qimage_cls():
+    QtGui = pytest.importorskip("PySide6.QtGui")
+    return QtGui.QImage
+
+
+def test_scale_frame_upscales_small_icon_to_full_tile():
+    QImage = _qimage_cls()
+    src = QImage(48, 48, QImage.Format_ARGB32)
+    src.fill(0xFF3366CC)
+    out = icon_extract._scale_frame(src, 256)
+    assert (out.width(), out.height()) == (256, 256)
+    assert not out.isNull()
+
+
+def test_scale_frame_downscales_to_requested_size():
+    QImage = _qimage_cls()
+    src = QImage(64, 64, QImage.Format_ARGB32)
+    src.fill(0xFFFFFFFF)
+    out = icon_extract._scale_frame(src, 16)
+    assert (out.width(), out.height()) == (16, 16)
+
+
+def test_scale_frame_guards_empty_source():
+    QImage = _qimage_cls()
+    # A null/0-sized image must not raise; it's returned untouched.
+    src = QImage()
+    assert icon_extract._scale_frame(src, 256) is src

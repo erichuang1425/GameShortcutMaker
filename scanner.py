@@ -105,6 +105,45 @@ def find_any_exe_exists(game_folder: str) -> bool:
     return False
 
 
+# Compressed-archive extensions. A game folder that holds only an archive is
+# almost always an un-extracted download, so it yields no launcher; detecting it
+# lets the scan tell the user to extract it instead of reporting a bare error.
+ARCHIVE_EXTS = {
+    ".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".tbz2", ".tbz",
+    ".xz", ".txz", ".zst", ".cab", ".iso", ".arj", ".lzh", ".lha", ".z",
+    ".001", ".r00",
+}
+
+
+def classify_no_launcher(game_folder: str) -> Tuple[str, List[str]]:
+    """Explain why a folder produced no launcher, for an actionable message.
+
+    Returns ``(category, archive_names)`` where category is:
+      * ``"empty"``   — the folder (recursively) holds no files at all
+      * ``"archive"`` — it holds at least one compressed archive (likely an
+                        un-extracted download); ``archive_names`` lists them
+      * ``"other"``   — it has files, but none usable as a launcher or archive
+
+    Called only when the normal scan found no .exe/.swf/HTML launcher, so the
+    caller can turn the generic "no launcher" error into specific guidance.
+    """
+    has_any_file = False
+    archives: List[str] = []
+    for _dirpath, _dirs, filenames in safe_walk(game_folder):
+        for fn in filenames:
+            has_any_file = True
+            if os.path.splitext(fn)[1].lower() in ARCHIVE_EXTS:
+                archives.append(fn)
+    if archives:
+        # De-dupe while keeping a stable, readable (case-insensitive) order.
+        ordered = sorted(archives, key=str.lower)
+        deduped = list(dict.fromkeys(ordered))
+        return "archive", deduped
+    if not has_any_file:
+        return "empty", []
+    return "other", []
+
+
 def scan_html_candidates(game_folder: str) -> list[str]:
     htmls = []
     for dirpath, _, filenames in safe_walk(game_folder):

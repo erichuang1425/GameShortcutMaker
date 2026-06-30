@@ -986,9 +986,16 @@ class MainWindow(QMainWindow):
             self.tbl.setRowHidden(r, not (match_term and match_status))
 
     def _open_context_menu(self, pos: QPoint):
-        row = self.tbl.currentRow()
+        # Resolve the row under the cursor. A right-click doesn't reliably move
+        # the current row, so currentRow() was stale (or -1 when nothing was
+        # selected yet, which suppressed the menu entirely and made the
+        # open/copy actions look broken). rowAt() uses the click position.
+        row = self.tbl.rowAt(pos.y())
+        if row < 0:
+            row = self.tbl.currentRow()
         if row < 0 or row >= len(self.items):
             return
+        self.tbl.selectRow(row)
         it = self.items[row]
 
         menu = QMenu(self)
@@ -1036,7 +1043,9 @@ class MainWindow(QMainWindow):
         menu.addAction(a_copy_exe)
         menu.addAction(a_copy_short)
 
-        menu.exec(self.tbl.mapToGlobal(pos))
+        # `pos` is in viewport coordinates (matching rowAt above), so map from
+        # the viewport — not the table frame — to place the menu at the cursor.
+        menu.exec(self.tbl.viewport().mapToGlobal(pos))
 
     def _go_confirm(self):
         self._populate_confirm()

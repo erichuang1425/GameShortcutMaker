@@ -573,17 +573,39 @@ class LauncherPickerDialog(QDialog):
         self.selected_type, self.selected_path = launchers[0]
         return True
 
-    def _open_selected_folder(self):
+    def _selected_folder(self) -> str:
+        """Folder to reveal for the highlighted row.
+
+        The highlighted launcher's containing directory, or a collection
+        member's own game folder. Falls back to the game folder itself so the
+        button always does something useful — including the cases that used to
+        silently no-op: a collection (no current row is set until the user picks
+        one), a placeholder row ("No EXE candidates found…"), and an
+        empty/un-extracted folder the user wants to open and extract."""
         cur = self.listw.currentItem()
-        if not cur:
-            return
-        data = cur.data(Qt.UserRole)
-        if not data or data[0] == "member":
-            return
-        folder = os.path.dirname(data[1])
+        if cur:
+            data = cur.data(Qt.UserRole)
+            if data:
+                if data[0] == "member":
+                    members = getattr(self.item, "collection_members", []) or []
+                    idx = data[1]
+                    if 0 <= idx < len(members):
+                        mf = members[idx].game_folder
+                        if mf:
+                            return mf
+                else:
+                    folder = os.path.dirname(data[1])
+                    if folder:
+                        return folder
+        return self.item.game_folder
+
+    def _open_selected_folder(self):
+        folder = self._selected_folder()
         try:
             if folder and os.path.isdir(folder):
                 os.startfile(folder)
+            else:
+                QMessageBox.warning(self, "Failed", "Could not open the folder.")
         except Exception:
             QMessageBox.warning(self, "Failed", "Could not open the folder.")
 
