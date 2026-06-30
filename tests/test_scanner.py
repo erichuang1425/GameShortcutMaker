@@ -8,7 +8,7 @@ import os
 
 from scanner import (
     _log_walk_error, safe_walk, scan_swf_candidates, build_topmost_swf_candidates,
-    scan_game_folder_topmost_exes,
+    scan_game_folder_topmost_exes, classify_no_launcher,
 )
 from rules import default_rules
 
@@ -126,3 +126,49 @@ def test_topmost_falls_back_to_ignored_when_no_usable_exe(tmp_path):
     assert best_depth == 0
     assert non_ignored == []
     assert [os.path.basename(p) for p in all_best] == ["unins000.exe"]
+
+
+# --------------------------------------------------------------------------
+# classify_no_launcher: turn a bare "no launcher" error into actionable state.
+# --------------------------------------------------------------------------
+
+def test_classify_no_launcher_empty_folder(tmp_path):
+    assert classify_no_launcher(str(tmp_path)) == ("empty", [])
+
+
+def test_classify_no_launcher_empty_with_only_subdirs(tmp_path):
+    # Empty subfolders still mean there are no files to launch.
+    (tmp_path / "sub" / "deeper").mkdir(parents=True)
+    assert classify_no_launcher(str(tmp_path)) == ("empty", [])
+
+
+def test_classify_no_launcher_archive_only(tmp_path):
+    (tmp_path / "Cool Game.zip").write_text("x")
+    category, archives = classify_no_launcher(str(tmp_path))
+    assert category == "archive"
+    assert archives == ["Cool Game.zip"]
+
+
+def test_classify_no_launcher_archive_wins_over_readme(tmp_path):
+    # A stray readme next to the archive must not hide the real situation.
+    (tmp_path / "game.7z").write_text("x")
+    (tmp_path / "readme.txt").write_text("x")
+    category, archives = classify_no_launcher(str(tmp_path))
+    assert category == "archive"
+    assert archives == ["game.7z"]
+
+
+def test_classify_no_launcher_archive_dedupes_and_sorts(tmp_path):
+    (tmp_path / "b.rar").write_text("x")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "A.RAR").write_text("x")
+    category, archives = classify_no_launcher(str(tmp_path))
+    assert category == "archive"
+    # Case-insensitive sort, de-duplicated by name.
+    assert archives == ["A.RAR", "b.rar"]
+
+
+def test_classify_no_launcher_other_when_non_archive_files(tmp_path):
+    (tmp_path / "notes.txt").write_text("x")
+    (tmp_path / "save.dat").write_text("x")
+    assert classify_no_launcher(str(tmp_path)) == ("other", [])

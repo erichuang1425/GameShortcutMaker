@@ -23,9 +23,12 @@ import struct
 import hashlib
 
 
-# Below this native frame size (px), the launcher's own icon is too small to
-# fill a large Explorer tile, so we synthesize an upscaled .ico instead.
-ICON_FILL_MIN = 128
+# Below this native frame size (px), the launcher's own icon won't fill a large
+# Explorer tile, so we synthesize an upscaled .ico instead. Set to a full 256 px
+# tile: anything smaller (a 48/96/128 px embedded icon) otherwise gets scaled up
+# by Explorer with a low-quality filter, which is exactly the pixelation we want
+# to take over and do well ourselves.
+ICON_FILL_MIN = 256
 # Frame sizes packed into a generated .ico, largest first. The 256 frame fills
 # the big tile; the smaller frames keep list/detail views crisp.
 _GENERATED_FRAMES = (256, 128, 64, 48, 32, 16)
@@ -191,31 +194,76 @@ def _largest_frame_ico_bytes(exe_path: str, group_index: int) -> bytes | None:
     return icondir + entry + raw
 
 
+def _scale_frame(source, size: int):
+    """High-quality square scale of a QImage ``source`` to ``size``x``size``.
+
+    Upscaling a small launcher icon straight to 256 px in one bilinear step
+    looks soft and blocky — the pixelation users notice. Two things fix that:
+
+      * Step up by at most 2x at a time (each a smooth resample). Repeated
+        halving of the gap is much closer to a high-order filter than a single
+        large jump, so edges and gradients stay clean.
+      * Keep the aspect ratio and center the result on a transparent square, so
+        a non-square source is never stretched into a smear.
+
+    Qt is already imported by the only caller; importing here keeps the helper
+    self-contained.
+    """
+    from PySide6.QtGui import QImage, QPainter
+    from PySide6.QtCore import Qt
+
+    w, h = source.width(), source.height()
+    if w <= 0 or h <= 0:
+        return source
+
+    cur = source
+    cw, ch = w, h
+    # Progressive 2x upscaling, only while we're still enlarging toward `size`.
+    while min(cw, ch) * 2 <= size:
+        cw *= 2
+        ch *= 2
+        cur = cur.scaled(cw, ch, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    fitted = cur.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+
+    if fitted.width() == size and fitted.height() == size:
+        return fitted
+
+    # Non-square source: center the fitted image on a transparent square tile.
+    canvas = QImage(size, size, QImage.Format_ARGB32)
+    canvas.fill(Qt.transparent)
+    painter = QPainter(canvas)
+    painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+    painter.drawImage((size - fitted.width()) // 2, (size - fitted.height()) // 2, fitted)
+    painter.end()
+    return canvas
+
+
 def generate_filled_ico(exe_path: str, group_index: int, dest_path: str) -> bool:
     """Smooth-upscale the launcher's best icon frame to a filled multi-size .ico.
 
-    Loads the largest frame of ``group_index``, scales it (with smooth
-    resampling) to each size in ``_GENERATED_FRAMES``, and writes the assembled
-    .ico to ``dest_path``. Returns True on success, False on any failure (the
-    caller then keeps the embedded icon). Qt is imported lazily so this module
-    stays importable on a headless/non-Windows test host.
+    Loads the largest frame of ``group_index`` and renders it to each size in
+    ``_GENERATED_FRAMES`` with ``_scale_frame`` (progressive, aspect-preserving
+    resampling), then writes the assembled .ico to ``dest_path``. Returns True on
+    success, False on any failure (the caller then keeps the embedded icon). Qt
+    is imported lazily so this module stays importable on a headless/non-Windows
+    test host.
     """
     raw_ico = _largest_frame_ico_bytes(exe_path, group_index)
     if not raw_ico:
         return False
     try:
         from PySide6.QtGui import QImage
-        from PySide6.QtCore import Qt, QBuffer, QByteArray
+        from PySide6.QtCore import QBuffer, QByteArray
 
         source = QImage()
         if not source.loadFromData(raw_ico, "ICO") or source.isNull():
             return False
+        # Normalize to ARGB32 so alpha is preserved through every resample step.
+        source = source.convertToFormat(QImage.Format_ARGB32)
 
         frames = []
         for size in _GENERATED_FRAMES:
-            scaled = source.scaled(
-                size, size, Qt.IgnoreAspectRatio, Qt.SmoothTransformation
-            )
+            scaled = _scale_frame(source, size)
             buffer = QByteArray()
             qbuf = QBuffer(buffer)
             qbuf.open(QBuffer.WriteOnly)

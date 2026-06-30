@@ -11,6 +11,7 @@ from models import ScanItem, ItemDecision
 from scanner import (
     scan_html_candidates, build_topmost_swf_candidates, _rel_depth,
     list_game_folders, scan_game_folder_topmost_exes, build_candidates,
+    classify_no_launcher,
 )
 from collection import scan_targets, GameTarget
 from versioning import extract_version, strip_version_from_title, compare_versions
@@ -330,8 +331,23 @@ class ScanWorker(QThread):
                 # exe-candidate decision below instead of returning.
                 item.exe_candidates = build_candidates(gf, base_title, best_depth, all_best)
             else:
+                # No launcher anywhere. Explain *why* so an empty folder or an
+                # un-extracted download reads as an actionable state instead of a
+                # bare error. The item stays ERROR (nothing to apply); the user
+                # can right-click → Open game folder to act, then re-scan.
+                category, archives = classify_no_launcher(gf)
+                if category == "archive":
+                    shown = ", ".join(archives[:3])
+                    if len(archives) > 3:
+                        shown += f" (+{len(archives) - 3} more)"
+                    item.detail = (
+                        f"Compressed archive — extract {shown} into this folder, then re-scan"
+                    )
+                elif category == "empty":
+                    item.detail = "Folder is empty — nothing to make a shortcut for"
+                else:
+                    item.detail = "No .exe/.swf launcher or HTML entry point found"
                 item.decision = ItemDecision.ERROR
-                item.detail = "No .exe/.swf launcher or HTML entry point found"
                 item.selected = False
                 return item
 
